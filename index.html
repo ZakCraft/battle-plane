@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Battle Plane</title>
+<style>
+  :root{
+    --sky1:#07121f; --sky2:#10263d; --text:#e6f0fa; --accent:#ffd447;
+    --bad:#ff5a4d; --good:#5be37d;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:"Segoe UI",system-ui,Roboto,sans-serif;color:var(--text);
+    background:radial-gradient(ellipse at 50% 0%,#1d3a5a 0%,var(--sky1) 70%);
+    background-attachment:fixed;
+    display:flex;flex-direction:column;align-items:center;padding:12px 12px 40px;
+    user-select:none;
+  }
+  body.shake{animation:shake .45s}
+  @keyframes shake{
+    0%,100%{transform:translate(0)} 15%{transform:translate(-6px,3px)} 30%{transform:translate(5px,-4px)}
+    45%{transform:translate(-4px,-2px)} 60%{transform:translate(4px,3px)} 80%{transform:translate(-2px,1px)}
+  }
+  h1{margin:4px 0 2px;font-size:clamp(26px,6vw,42px);letter-spacing:4px;text-transform:uppercase;
+     font-weight:800;text-shadow:0 3px 0 #0008}
+  h1 span{color:var(--accent)}
+  #msg{min-height:30px;margin:6px 0 10px;font-size:clamp(15px,3.6vw,19px);text-align:center;font-weight:600;
+       font-family:Consolas,"Courier New",monospace;letter-spacing:.5px}
+  #msg.hit{color:var(--bad)} #msg.miss{color:#8fb3d1} #msg.down{color:var(--accent)} #msg.win{color:var(--good)}
+
+  .boards{display:flex;flex-wrap:wrap;gap:22px;justify-content:center;width:100%}
+  .panel{display:flex;flex-direction:column;align-items:center}
+  .panel h2{margin:0 0 6px;font-size:14px;letter-spacing:3px;text-transform:uppercase;opacity:.85;font-weight:700}
+
+  /* ---------- boards ---------- */
+  .gwrap{
+    --size:min(92vw,360px);
+    position:relative;width:var(--size);height:var(--size);
+    border:3px solid #3a4a5c;border-radius:8px;overflow:hidden;
+    box-shadow:0 10px 30px #000a, inset 0 0 40px #0008;
+  }
+  /* own airfield: asphalt apron with painted lines */
+  .gwrap.field{
+    background:
+      repeating-linear-gradient(90deg,transparent 0 calc(50% - 1px),#f2e6a533 calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px) 100%),
+      radial-gradient(circle at 30% 20%,#4b5258,#2c3237 70%);
+  }
+  /* enemy radar scope */
+  .gwrap.radar{
+    background:radial-gradient(circle at 50% 50%,#0b3a1f,#03150b 80%);
+    border-color:#1f5a35;
+  }
+  .gwrap.radar::after{ /* scanline sweep */
+    content:"";position:absolute;left:50%;top:50%;width:150%;height:150%;
+    margin:-75% 0 0 -75%;pointer-events:none;z-index:5;
+    background:conic-gradient(from 0deg,rgba(80,255,140,.38),rgba(80,255,140,0) 55deg,transparent 360deg);
+    animation:sweep 4s linear infinite;mix-blend-mode:screen;
+  }
+  @keyframes sweep{to{transform:rotate(360deg)}}
+  .gwrap.radar::before{ /* vignette + scanlines */
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:6;
+    background:repeating-linear-gradient(0deg,#0000 0 2px,#00180a33 2px 3px);
+    box-shadow:inset 0 0 50px #000c;
+  }
+  .grid{
+    position:absolute;inset:0;
+    display:grid;grid-template-columns:repeat(10,1fr);grid-template-rows:repeat(10,1fr);
+  }
+  .c{box-shadow:inset 0 0 0 1px #ffffff1a}
+  .radar .c{box-shadow:inset 0 0 0 1px #3dff8a30}
+  .grid.active .c:hover{background:#4dff9a33;cursor:crosshair;
+    box-shadow:inset 0 0 0 2px #7dffb5}
+  .c.prev{background:#6fe38a55}
+  .c.bad{background:#ff4d4d66}
+  .c.latest{box-shadow:inset 0 0 0 2px var(--accent)}
+  .layer{position:absolute;inset:0;pointer-events:none}
+
+  /* ---------- aircraft ---------- */
+  .pl{position:absolute;filter:drop-shadow(3px 5px 3px #000a)}
+  .pl svg{position:absolute;left:50%;top:50%;overflow:visible}
+  .pl .b{fill:var(--pc);stroke:#0006;stroke-width:.03}
+  .pl .d{fill:var(--pd)}
+  .pl .g{fill:#bfe3ff;stroke:#0008;stroke-width:.03}
+  .pl .s{fill:#fff;opacity:.85}
+  .pl.ghost{opacity:.55}
+  .pl.prev{opacity:.7}
+  .pl.dead{filter:grayscale(1) brightness(.4) drop-shadow(0 0 4px #000)}
+  .radar .pl.dead{filter:grayscale(1) brightness(.55) sepia(1) hue-rotate(70deg) saturate(2)}
+
+  /* ---------- hit markers ---------- */
+  .mark{position:absolute;width:10%;height:10%;display:flex;align-items:center;justify-content:center}
+  .mark.miss::before{
+    content:"";width:36%;height:36%;border-radius:50%;
+    border:2px solid #9fd2ff;opacity:.7;
+  }
+  .radar .mark.miss::before{border-color:#58f09a}
+  .mark.miss.fresh::after{
+    content:"";position:absolute;inset:10%;border-radius:50%;border:2px solid #cfe9ff;
+    animation:ping .8s ease-out forwards;
+  }
+  @keyframes ping{from{transform:scale(.2);opacity:1}to{transform:scale(1.6);opacity:0}}
+  .mark.hit::before{ /* embers / fire */
+    content:"🔥";font-size:calc(var(--size)/22);filter:drop-shadow(0 0 6px #ff7a00);
+    animation:flicker .5s infinite alternate;
+  }
+  @keyframes flicker{from{transform:scale(.9) rotate(-4deg)}to{transform:scale(1.12) rotate(4deg)}}
+  .mark.hit .smoke{
+    position:absolute;left:25%;top:20%;width:50%;height:50%;border-radius:50%;
+    background:radial-gradient(#4448,#2220 70%);animation:rise 2.4s infinite ease-out;
+  }
+  @keyframes rise{from{transform:translateY(0) scale(.6);opacity:.9}to{transform:translateY(-120%) scale(1.8);opacity:0}}
+  .mark.hit.fresh .boom{
+    position:absolute;inset:-60%;border-radius:50%;z-index:3;
+    background:radial-gradient(circle,#fff 0%,#ffe27a 20%,#ff7a1a 45%,#c1200a 65%,#0000 72%);
+    animation:boom .75s ease-out forwards;
+  }
+  @keyframes boom{
+    0%{transform:scale(.1);opacity:1} 40%{transform:scale(1);opacity:1} 100%{transform:scale(1.5);opacity:0}
+  }
+
+  /* ---------- UI ---------- */
+  .tray{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:8px 0}
+  .ptile{
+    background:#0006;border:2px solid #3a4a5c;border-radius:10px;padding:6px 8px;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px;min-width:84px;
+  }
+  .ptile.sel{border-color:var(--accent);background:#ffd44722}
+  .ptile.placed{opacity:.45}
+  .ptile .pv{position:relative;width:60px;height:60px}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:6px 0}
+  button{
+    font:inherit;font-weight:700;color:#0b1f3a;background:var(--accent);border:0;border-radius:10px;
+    padding:10px 16px;cursor:pointer;box-shadow:0 3px 0 #b8941d;
+  }
+  button.alt{background:#9cb8d1;box-shadow:0 3px 0 #5f7a94}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 #0006}
+  .hidden{display:none !important}
+  .stats{font-size:13px;opacity:.85;margin-top:6px;font-family:Consolas,monospace}
+  .hint{font-size:13px;opacity:.75;max-width:520px;text-align:center;margin:4px 0}
+  #mute{position:fixed;top:8px;right:10px;background:#0005;color:#fff;box-shadow:none;padding:6px 10px;font-size:16px}
+</style>
+</head>
+<body>
+  <button id="mute" title="Sound on/off">🔊</button>
+  <h1>✈ Battle <span>Plane</span></h1>
+  <div id="msg">Position your squadron!</div>
+
+  <div id="placeUI">
+    <div class="tray" id="tray"></div>
+    <div class="btns">
+      <button id="rot" class="alt">↻ Rotate (R)</button>
+      <button id="rand" class="alt">🎲 Random</button>
+      <button id="clear" class="alt">Clear</button>
+      <button id="start" disabled>Start Battle!</button>
+    </div>
+    <div class="hint">Pick a plane, rotate it, then tap the grid to park it. Tap a parked plane to pick it back up.</div>
+  </div>
+
+  <div class="boards">
+    <div class="panel" id="enemyPanel">
+      <h2>Enemy Radar</h2>
+      <div class="gwrap radar" id="enemyWrap">
+        <div class="grid active" id="enemyGrid"></div>
+        <div class="layer" id="enemyPlanes"></div>
+        <div class="layer" id="enemyMarks"></div>
+      </div>
+      <div class="stats" id="enemyStats"></div>
+    </div>
+    <div class="panel">
+      <h2>Your Airfield</h2>
+      <div class="gwrap field" id="myWrap">
+        <div class="grid" id="myGrid"></div>
+        <div class="layer" id="myPlanes"></div>
+        <div class="layer" id="myMarks"></div>
+      </div>
+      <div class="stats" id="myStats"></div>
+    </div>
+  </div>
+
+  <div class="btns" style="margin-top:14px">
+    <button id="again" class="hidden">Play Again</button>
+  </div>
+
+<script>
+(() => {
+  const N = 10;
+  const COLORS = ['#6f8250','#8796a6','#3f6aa0','#c9a45c'];   // olive bomber, grey fighter, navy jet, tan scout
+  const DARKS  = ['#445233','#56626f','#27426a','#8c6f35'];
+  // Hit-box shapes pointing up (cells). First cell is the nose.
+  const DEFS = [
+    {name:'Bomber',  cells:[[0,2],[1,0],[1,1],[1,2],[1,3],[1,4],[2,2],[3,1],[3,2],[3,3]],
+      svg:`<path class="b" d="M2.5 .02C2.85 .25 2.95 .9 2.95 1.6L2.95 3.3L2.7 3.98L2.3 3.98L2.05 3.3L2.05 1.6C2.05 .9 2.15 .25 2.5 .02Z"/>
+           <path class="b" d="M2.05 1.1L.02 1.7L.02 2L2.05 1.95L2.95 1.95L4.98 2L4.98 1.7L2.95 1.1Z"/>
+           <path class="b" d="M2.1 3.1L1 3.6L1 3.95L2.2 3.75ZM2.9 3.1L4 3.6L4 3.95L2.8 3.75Z"/>
+           <rect class="d" x=".9" y="1.3" width=".26" height=".6" rx=".1"/><rect class="d" x="1.5" y="1.3" width=".26" height=".6" rx=".1"/>
+           <rect class="d" x="3.24" y="1.3" width=".26" height=".6" rx=".1"/><rect class="d" x="3.84" y="1.3" width=".26" height=".6" rx=".1"/>
+           <ellipse class="g" cx="2.5" cy=".6" rx=".22" ry=".3"/>
+           <circle class="s" cx=".55" cy="1.75" r=".1"/><circle class="s" cx="4.45" cy="1.75" r=".1"/>`},
+    {name:'Fighter', cells:[[0,1],[1,0],[1,1],[1,2],[2,1],[3,1]],
+      svg:`<path class="b" d="M1.5 .02C1.72 .3 1.75 .9 1.75 1.6L1.75 3.4L1.6 3.98L1.4 3.98L1.25 3.4L1.25 1.6C1.25 .9 1.28 .3 1.5 .02Z"/>
+           <path class="b" d="M1.25 1.1L.02 1.7L.02 1.95L1.25 1.85L1.75 1.85L2.98 1.95L2.98 1.7L1.75 1.1Z"/>
+           <path class="b" d="M1.3 3.2L.6 3.65L.6 3.9L1.3 3.7ZM1.7 3.2L2.4 3.65L2.4 3.9L1.7 3.7Z"/>
+           <ellipse class="g" cx="1.5" cy=".75" rx=".16" ry=".3"/>
+           <circle class="s" cx=".4" cy="1.78" r=".08"/><circle class="s" cx="2.6" cy="1.78" r=".08"/>`},
+    {name:'Jet',     cells:[[0,1],[1,0],[1,1],[1,2],[2,0],[2,2]],
+      svg:`<path class="b" d="M1.5 .02C1.7 .3 1.75 .8 1.8 1.2L2.98 2.5L2.98 2.98L2.2 2.98L1.5 2.5L.8 2.98L.02 2.98L.02 2.5L1.2 1.2C1.25 .8 1.3 .3 1.5 .02Z"/>
+           <path class="d" d="M1.5 1.5L1.7 2.4L1.5 2.35L1.3 2.4Z"/>
+           <ellipse class="g" cx="1.5" cy=".75" rx=".14" ry=".3"/>
+           <circle class="s" cx=".5" cy="2.6" r=".09"/><circle class="s" cx="2.5" cy="2.6" r=".09"/>`},
+    {name:'Scout',   cells:[[0,1],[1,0],[1,1],[1,2]],
+      svg:`<path class="b" d="M1.5 .1C1.72 .25 1.72 .7 1.7 1.2L1.6 1.95L1.4 1.95L1.3 1.2C1.28 .7 1.28 .25 1.5 .1Z"/>
+           <rect class="b" x=".02" y=".95" width="2.96" height=".45" rx=".14"/>
+           <rect class="b" x=".95" y="1.6" width="1.1" height=".28" rx=".1"/>
+           <rect class="d" x="1.2" y="0" width=".6" height=".07"/>
+           <ellipse class="g" cx="1.5" cy=".55" rx=".12" ry=".18"/>
+           <circle class="s" cx=".4" cy="1.18" r=".08"/><circle class="s" cx="2.6" cy="1.18" r=".08"/>`},
+  ];
+
+  const $ = id => document.getElementById(id);
+  const msg = $('msg');
+  const coord = (r,c) => String.fromCharCode(65+c)+(r+1);
+
+  function rotate(cells){
+    const maxR = Math.max(...cells.map(c=>c[0]));
+    const out = cells.map(([r,c])=>[c, maxR-r]);
+    const mr = Math.min(...out.map(c=>c[0])), mc = Math.min(...out.map(c=>c[1]));
+    return out.map(([r,c])=>[r-mr,c-mc]);
+  }
+  function shapeAt(def, rot){
+    let s = def.cells;
+    for(let i=0;i<rot;i++) s = rotate(s);
+    return s;
+  }
+  const dims = cells => [Math.max(...cells.map(c=>c[0]))+1, Math.max(...cells.map(c=>c[1]))+1]; // [h,w]
+
+  // ---- audio ----
+  let audio=null, muted=false;
+  function ctx(){ audio = audio || new (window.AudioContext||window.webkitAudioContext)(); return audio; }
+  function beep(freq,dur,type='square',vol=.06,slide=0){
+    if(muted) return;
+    try{
+      const a=ctx(), o=a.createOscillator(), g=a.createGain();
+      o.type=type;o.frequency.value=freq;
+      if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),a.currentTime+dur);
+      g.gain.value=vol;g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+dur);
+      o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+dur);
+    }catch(e){}
+  }
+  function noise(dur,f0,f1,vol){
+    if(muted) return;
+    try{
+      const a=ctx(), len=Math.floor(a.sampleRate*dur), buf=a.createBuffer(1,len,a.sampleRate);
+      const d=buf.getChannelData(0); for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+      const s=a.createBufferSource(); s.buffer=buf;
+      const f=a.createBiquadFilter(); f.type='lowpass';
+      f.frequency.setValueAtTime(f0,a.currentTime); f.frequency.exponentialRampToValueAtTime(f1,a.currentTime+dur);
+      const g=a.createGain(); g.gain.setValueAtTime(vol,a.currentTime); g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+dur);
+      s.connect(f);f.connect(g);g.connect(a.destination);s.start();
+    }catch(e){}
+  }
+  const sfx = {
+    miss:()=>{ noise(.5,1800,300,.25); beep(900,.35,'sine',.04,-600); },
+    hit:()=>{ noise(.7,2500,120,.7); beep(110,.5,'sine',.25,-70); },
+    down:()=>{ noise(1.2,3000,80,.9); beep(90,.9,'sine',.35,-55); setTimeout(()=>noise(.8,1500,80,.5),250); },
+    win:()=>[523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,.3,'triangle',.1),i*150)),
+    lose:()=>[392,330,262,196].forEach((f,i)=>setTimeout(()=>beep(f,.35,'triangle',.1),i*190)),
+    place:()=>{ beep(160,.1,'square',.05); noise(.12,900,200,.2); },
+  };
+  $('mute').onclick = () => { muted=!muted; $('mute').textContent = muted?'🔇':'🔊'; };
+
+  // ---- state ----
+  let phase='place';
+  let me, foe;
+  let sel=0, rot=0;
+  let hover=null;
+  let busy=false;
+  let latestFoe=null, latestMe=null;
+
+  function newBoard(){
+    return {
+      planes: DEFS.map((d,i)=>({def:d,idx:i,rot:0,cells:null,hits:0})),
+      grid: Array.from({length:N},()=>Array(N).fill(-1)),
+      shots: Array.from({length:N},()=>Array(N).fill(0)), // 0 none,1 miss,2 hit
+    };
+  }
+  const placed = (b,i) => b.planes[i].cells !== null;
+  const isDown = p => p.cells && p.hits===p.cells.length;
+
+  function fits(b, shape, r, c){
+    return shape.every(([dr,dc])=>{
+      const rr=r+dr, cc=c+dc;
+      return rr>=0&&rr<N&&cc>=0&&cc<N&&b.grid[rr][cc]===-1;
+    });
+  }
+  function putPlane(b,i,rotn,r,c){
+    const p=b.planes[i];
+    const shape=shapeAt(p.def,rotn);
+    p.rot=rotn;
+    p.cells=shape.map(([dr,dc])=>[r+dr,c+dc]);
+    p.hits=0;
+    p.cells.forEach(([rr,cc])=>b.grid[rr][cc]=i);
+  }
+  function liftPlane(b,i){
+    const p=b.planes[i];
+    if(!p.cells) return;
+    p.cells.forEach(([r,c])=>b.grid[r][c]=-1);
+    p.cells=null;
+  }
+  function randomize(b){
+    b.planes.forEach((_,i)=>liftPlane(b,i));
+    b.planes.forEach((p,i)=>{
+      for(let tries=0;tries<500;tries++){
+        const rr=Math.floor(Math.random()*4);
+        const shape=shapeAt(p.def,rr);
+        const r=Math.floor(Math.random()*N), c=Math.floor(Math.random()*N);
+        if(fits(b,shape,r,c)){putPlane(b,i,rr,r,c);return;}
+      }
+    });
+    if(b.planes.some(p=>!p.cells)) randomize(b);
+  }
+
+  // ---- drawing planes ----
+  // Builds a plane silhouette positioned over its cells. `cells` are absolute grid cells.
+  function planeEl(idx, rotn, cells, cls){
+    const def=DEFS[idx];
+    const [h0,w0]=dims(def.cells);
+    const minR=Math.min(...cells.map(c=>c[0])), minC=Math.min(...cells.map(c=>c[1]));
+    const [h,w]=dims(cells.map(([r,c])=>[r-minR,c-minC]));
+    const el=document.createElement('div');
+    el.className='pl '+(cls||'');
+    el.style.cssText=`left:${minC*10}%;top:${minR*10}%;width:${w*10}%;height:${h*10}%;--pc:${COLORS[idx]};--pd:${DARKS[idx]}`;
+    el.innerHTML=`<svg viewBox="0 0 ${w0} ${h0}" preserveAspectRatio="none"
+      style="width:${w0/w*100}%;height:${h0/h*100}%;transform:translate(-50%,-50%) rotate(${rotn*90}deg)">${def.svg}</svg>`;
+    return el;
+  }
+  function miniPlane(idx, rotn){
+    const def=DEFS[idx];
+    const [h0,w0]=dims(def.cells);
+    const big=Math.max(h0,w0);
+    const box=document.createElement('div'); box.className='pv pl';
+    box.style.cssText=`--pc:${COLORS[idx]};--pd:${DARKS[idx]};filter:none;position:relative`;
+    const rw=rotn%2?h0:w0, rh=rotn%2?w0:h0;
+    box.innerHTML=`<svg viewBox="0 0 ${w0} ${h0}" preserveAspectRatio="none"
+      style="width:${w0/big*100}%;height:${h0/big*100}%;transform:translate(-50%,-50%) rotate(${rotn*90}deg)">${def.svg}</svg>`;
+    return box;
+  }
+
+  // ---- rendering ----
+  function say(text,cls=''){ msg.textContent=text; msg.className=cls; }
+
+  function ensureCells(g){
+    if(g.children.length===N*N) return;
+    g.innerHTML='';
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const e=document.createElement('div'); e.className='c';
+      e.dataset.r=r; e.dataset.c=c; g.appendChild(e);
+    }
+  }
+
+  // Persistent shot markers: only new shots get created (so animations play once).
+  function syncMarks(layer, board){
+    layer._keys = layer._keys || new Set();
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const s=board.shots[r][c]; const key=r+','+c;
+      if(!s || layer._keys.has(key)) continue;
+      layer._keys.add(key);
+      const m=document.createElement('div');
+      m.className='mark fresh '+(s===2?'hit':'miss');
+      m.style.left=c*10+'%'; m.style.top=r*10+'%';
+      if(s===2) m.innerHTML='<i class="smoke"></i><i class="boom"></i>';
+      layer.appendChild(m);
+      setTimeout(()=>{ m.classList.remove('fresh'); m.querySelector('.boom')?.remove(); },900);
+    }
+  }
+  function clearMarks(id){ const l=$(id); l.innerHTML=''; l._keys=new Set(); }
+
+  function renderTray(){
+    const t=$('tray'); t.innerHTML='';
+    me.planes.forEach((p,i)=>{
+      const d=document.createElement('div');
+      d.className='ptile'+(i===sel?' sel':'')+(placed(me,i)?' placed':'');
+      d.appendChild(miniPlane(i,i===sel?rot:0));
+      d.appendChild(document.createTextNode(p.def.name+' ('+p.def.cells.length+')'));
+      d.onclick=()=>{ if(phase!=='place')return; sel=i; if(placed(me,i)){liftPlane(me,i);} render(); };
+      t.appendChild(d);
+    });
+    $('start').disabled = !me.planes.every((_,i)=>placed(me,i));
+  }
+
+  function renderMyGrid(){
+    const g=$('myGrid'); ensureCells(g);
+    let prevCells=null, ok=false;
+    if(phase==='place' && hover && sel!==null && !placed(me,sel)){
+      const shape=shapeAt(me.planes[sel].def,rot);
+      ok=fits(me,shape,hover[0],hover[1]);
+      prevCells=shape.map(([dr,dc])=>[hover[0]+dr,hover[1]+dc]);
+    }
+    const pv=new Set((prevCells||[]).map(c=>c.join()));
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const e=g.children[r*N+c]; e.className='c';
+      if(pv.has(r+','+c)) e.classList.add(ok?'prev':'bad');
+      if(latestMe && latestMe[0]===r && latestMe[1]===c) e.classList.add('latest');
+    }
+    const L=$('myPlanes'); L.innerHTML='';
+    me.planes.forEach((p,i)=>{
+      if(p.cells) L.appendChild(planeEl(i,p.rot,p.cells,isDown(p)?'dead':''));
+    });
+    if(prevCells && ok) L.appendChild(planeEl(sel,rot,prevCells,'prev'));
+    syncMarks($('myMarks'),me);
+  }
+
+  function renderEnemyGrid(){
+    const g=$('enemyGrid'); ensureCells(g);
+    g.classList.toggle('active', phase==='battle' && !busy);
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      const e=g.children[r*N+c]; e.className='c';
+      if(latestFoe && latestFoe[0]===r && latestFoe[1]===c) e.classList.add('latest');
+    }
+    const L=$('enemyPlanes'); L.innerHTML='';
+    foe.planes.forEach((p,i)=>{
+      if(isDown(p)) L.appendChild(planeEl(i,p.rot,p.cells,'dead'));
+      else if(phase==='over') L.appendChild(planeEl(i,p.rot,p.cells,'ghost'));
+    });
+    syncMarks($('enemyMarks'),foe);
+  }
+
+  function renderStats(){
+    const left=b=>b.planes.filter(p=>p.cells&&!isDown(p)).length;
+    if(phase==='place'){ $('enemyStats').textContent=''; $('myStats').textContent=''; return; }
+    $('enemyStats').textContent='Hostiles airborne: '+left(foe)+' / '+foe.planes.length;
+    $('myStats').textContent='Friendlies airborne: '+left(me)+' / '+me.planes.length;
+  }
+
+  function render(){
+    $('placeUI').classList.toggle('hidden',phase!=='place');
+    $('enemyPanel').classList.toggle('hidden',phase==='place');
+    $('again').classList.toggle('hidden',phase!=='over');
+    if(phase==='place') renderTray();
+    renderMyGrid(); if(phase!=='place') renderEnemyGrid();
+    renderStats();
+  }
+
+  // ---- placement input ----
+  function cellFromEvent(ev){
+    const t=ev.target.closest('.c'); if(!t) return null;
+    return [+t.dataset.r,+t.dataset.c];
+  }
+  $('myGrid').addEventListener('mouseover',ev=>{
+    if(phase!=='place')return; const rc=cellFromEvent(ev); if(!rc)return;
+    if(hover && hover[0]===rc[0] && hover[1]===rc[1]) return;
+    hover=rc; renderMyGrid();
+  });
+  $('myGrid').addEventListener('mouseleave',()=>{ if(phase==='place'){hover=null;renderMyGrid();} });
+  $('myGrid').addEventListener('pointerdown',ev=>{
+    if(ev.button>0) return;
+    if(phase!=='place')return; const rc=cellFromEvent(ev); if(!rc)return;
+    const [r,c]=rc;
+    hover=rc;
+    const pi=me.grid[r][c];
+    if(pi>=0){
+      liftPlane(me,pi); sel=pi; rot=me.planes[pi].rot; render(); return;
+    }
+    if(sel===null||placed(me,sel)) return;
+    const shape=shapeAt(me.planes[sel].def,rot);
+    if(!fits(me,shape,r,c)){ say("Can't park there — no room!",'hit'); return; }
+    putPlane(me,sel,rot,r,c); sfx.place();
+    const next=me.planes.findIndex((_,i)=>!placed(me,i));
+    sel = next>=0?next:null; rot=0;
+    say(next>=0?'Nice. Now park your '+me.planes[next].def.name+'.':'Squadron ready! Hit Start Battle.');
+    render();
+  });
+  function doRotate(){
+    if(phase!=='place')return;
+    rot=(rot+1)%4; render();
+  }
+  $('rot').onclick=doRotate;
+  addEventListener('keydown',e=>{ if(e.key==='r'||e.key==='R') doRotate(); });
+  $('rand').onclick=()=>{ randomize(me); sel=null; rot=0; say('Squadron deployed. Start when ready.'); render(); };
+  $('clear').onclick=()=>{ me.planes.forEach((_,i)=>liftPlane(me,i)); sel=0; rot=0; say('Position your squadron!'); render(); };
+  $('start').onclick=()=>{
+    phase='battle'; busy=false;
+    foe=newBoard(); randomize(foe);
+    clearMarks('enemyMarks'); clearMarks('myMarks');
+    say('Radar contact — click a square to attack!');
+    render();
+  };
+
+  // ---- battle ----
+  function fire(board, r, c){
+    const pi=board.grid[r][c];
+    if(pi<0){ board.shots[r][c]=1; return {res:'miss'}; }
+    board.shots[r][c]=2;
+    const p=board.planes[pi]; p.hits++;
+    return {res:p.hits===p.cells.length?'down':'hit', plane:p};
+  }
+  const allDown = b => b.planes.every(isDown);
+  function shake(){ document.body.classList.remove('shake'); void document.body.offsetWidth; document.body.classList.add('shake'); }
+
+  $('enemyGrid').addEventListener('pointerdown',ev=>{
+    if(ev.button>0) return;
+    if(phase!=='battle'||busy)return;
+    const rc=cellFromEvent(ev); if(!rc)return;
+    const [r,c]=rc;
+    if(foe.shots[r][c]) return;
+    latestFoe=[r,c];
+    const {res,plane}=fire(foe,r,c);
+    const at=coord(r,c);
+    if(res==='miss'){ say(at+': nothing there.','miss'); sfx.miss(); }
+    else if(res==='hit'){ say(at+': direct hit!','hit'); sfx.hit(); }
+    else { say(at+': enemy '+plane.def.name+' shot down!','down'); sfx.down(); shake(); }
+    if(allDown(foe)){ return finish(true); }
+    busy=true; render();
+    setTimeout(aiTurn, 900);
+  });
+
+  function neighbors(r,c){
+    return [[r-1,c],[r+1,c],[r,c-1],[r,c+1]].filter(([a,b])=>a>=0&&a<N&&b>=0&&b<N);
+  }
+  function aiPick(){
+    const cand=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+      if(me.shots[r][c]===2){
+        const p=me.planes[me.grid[r][c]];
+        if(!isDown(p)) neighbors(r,c).forEach(([a,b])=>{ if(!me.shots[a][b]) cand.push([a,b]); });
+      }
+    }
+    if(cand.length) return cand[Math.floor(Math.random()*cand.length)];
+    const all=[];
+    for(let r=0;r<N;r++)for(let c=0;c<N;c++) if(!me.shots[r][c]) all.push([r,c]);
+    const par=all.filter(([r,c])=>(r+c)%2===0);
+    const pool=par.length?par:all;
+    return pool[Math.floor(Math.random()*pool.length)];
+  }
+  function aiTurn(){
+    if(phase!=='battle')return;
+    const [r,c]=aiPick();
+    latestMe=[r,c];
+    const {res,plane}=fire(me,r,c);
+    const at=coord(r,c);
+    if(res==='miss'){ say('Enemy fire at '+at+' missed. Your turn!','miss'); sfx.miss(); }
+    else if(res==='hit'){ say('Enemy hit you at '+at+'! Your turn.','hit'); sfx.hit(); shake(); }
+    else { say('Enemy downed your '+plane.def.name+' at '+at+'!','down'); sfx.down(); shake(); }
+    if(allDown(me)){ return finish(false); }
+    busy=false; render();
+  }
+
+  function finish(won){
+    phase='over'; busy=false;
+    if(won){ say('🏆 VICTORY! The enemy squadron is destroyed!','win'); sfx.win(); }
+    else { say('💀 Defeat — your squadron was shot down.','hit'); sfx.lose(); }
+    render();
+  }
+
+  function reset(){
+    phase='place'; me=newBoard(); foe=null; sel=0; rot=0; hover=null; busy=false;
+    latestFoe=latestMe=null;
+    clearMarks('enemyMarks'); clearMarks('myMarks');
+    say('Position your squadron!');
+    render();
+  }
+  $('again').onclick=reset;
+  reset();
+})();
+</script>
+</body>
+</html>
