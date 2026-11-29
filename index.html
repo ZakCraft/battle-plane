@@ -121,6 +121,30 @@
     0%{transform:scale(.1);opacity:1} 40%{transform:scale(1);opacity:1} 100%{transform:scale(1.5);opacity:0}
   }
 
+  /* ---------- missiles, wrecks, clouds ---------- */
+  .proj{position:absolute;width:10%;height:10%;z-index:7;pointer-events:none;
+        transition:top .5s cubic-bezier(.4,0,.9,.6)}
+  .proj i{position:absolute;left:41%;top:5%;width:18%;height:60%;border-radius:45% 45% 10% 10%;
+          background:linear-gradient(90deg,#999,#fff,#999);box-shadow:0 0 6px #fff8}
+  .proj i::after{content:"";position:absolute;left:-10%;top:100%;width:120%;height:220%;
+          background:linear-gradient(#ffb43a,#ff5a1a88 50%,#0000);border-radius:0 0 50% 50%}
+  .proj.down{transform:rotate(180deg)}
+  .mark.wreck::before{font-size:calc(var(--size)/15)}
+  .mark.wreck .smoke{background:radial-gradient(#000b,#0000 70%);animation-duration:1.6s}
+  .shock{position:absolute;width:10%;height:10%;border-radius:50%;z-index:3;
+         border:3px solid #ffd9a0;animation:shock .9s ease-out forwards}
+  @keyframes shock{from{transform:scale(.3);opacity:1}to{transform:scale(7);opacity:0}}
+  .clouds{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:4;opacity:.3}
+  .clouds i{position:absolute;left:-70%;width:60%;height:28%;border-radius:50%;
+            background:radial-gradient(#fff,#fff0 70%);filter:blur(7px);animation:drift 45s linear infinite}
+  .clouds i:nth-child(1){top:4%}
+  .clouds i:nth-child(2){top:46%;width:75%;animation-duration:60s;animation-delay:-25s}
+  .clouds i:nth-child(3){top:74%;height:24%;animation-duration:75s;animation-delay:-50s}
+  @keyframes drift{to{transform:translateX(280%)}}
+  .topbtns{position:fixed;top:8px;right:10px;display:flex;gap:6px;z-index:20}
+  .topbtns button{background:#0006;color:#fff;box-shadow:none;padding:6px 10px;font-size:16px}
+  .topbtns button.off{opacity:.45}
+
   /* ---------- UI ---------- */
   .tray{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:8px 0}
   .ptile{
@@ -141,11 +165,13 @@
   .hidden{display:none !important}
   .stats{font-size:13px;opacity:.85;margin-top:6px;font-family:Consolas,monospace}
   .hint{font-size:13px;opacity:.75;max-width:520px;text-align:center;margin:4px 0}
-  #mute{position:fixed;top:8px;right:10px;background:#0005;color:#fff;box-shadow:none;padding:6px 10px;font-size:16px}
 </style>
 </head>
 <body>
-  <button id="mute" title="Sound on/off">🔊</button>
+  <div class="topbtns">
+    <button id="musicBtn" title="Music on/off">🎵</button>
+    <button id="mute" title="Sound effects on/off">🔊</button>
+  </div>
   <h1>✈ Battle <span>Plane</span></h1>
   <div id="msg">Position your squadron!</div>
 
@@ -176,6 +202,7 @@
         <div class="grid" id="myGrid"></div>
         <div class="layer" id="myPlanes"></div>
         <div class="layer" id="myMarks"></div>
+        <div class="clouds"><i></i><i></i><i></i></div>
       </div>
       <div class="stats" id="myStats"></div>
     </div>
@@ -270,7 +297,90 @@
     lose:()=>[392,330,262,196].forEach((f,i)=>setTimeout(()=>beep(f,.35,'triangle',.1),i*190)),
     place:()=>{ beep(160,.1,'square',.05); noise(.12,900,200,.2); },
   };
+  sfx.launch = () => { noise(.55,500,2600,.22); beep(1500,.5,'sine',.035,-1000); };
   $('mute').onclick = () => { muted=!muted; $('mute').textContent = muted?'🔇':'🔊'; };
+
+  // ---- music: procedural soundtrack (Web Audio, no files) ----
+  const music = (() => {
+    let on=true, running=false, mode='place', timer=null, step=0, nextT=0, bus=null, nbuf=null;
+    const BPM=108, SPB=60/BPM/2;                 // one step = an eighth note
+    const hz = m => 440*Math.pow(2,(m-69)/12);
+    const ROOTS=[45,41,43,40];                   // Am  F  G  E  (one chord per bar, 8 steps)
+    const CHORDS=[[57,60,64,69],[53,57,60,65],[55,59,62,67],[52,56,59,64]];
+    function out(){
+      const a=ctx();
+      if(!bus){
+        bus=a.createGain(); bus.gain.value=0; bus.connect(a.destination);
+        nbuf=a.createBuffer(1,a.sampleRate,a.sampleRate);
+        const d=nbuf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+      }
+      return a;
+    }
+    function tone(a,t,f,dur,type,vol,cut){
+      const o=a.createOscillator(), g=a.createGain(), fl=a.createBiquadFilter();
+      o.type=type; o.frequency.value=f; fl.type='lowpass'; fl.frequency.value=cut||2500;
+      g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vol,t+.02);
+      g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      o.connect(fl); fl.connect(g); g.connect(bus); o.start(t); o.stop(t+dur+.05);
+    }
+    function kick(a,t){
+      const o=a.createOscillator(), g=a.createGain();
+      o.frequency.setValueAtTime(140,t); o.frequency.exponentialRampToValueAtTime(40,t+.14);
+      g.gain.setValueAtTime(.9,t); g.gain.exponentialRampToValueAtTime(.0001,t+.22);
+      o.connect(g); g.connect(bus); o.start(t); o.stop(t+.25);
+    }
+    function hit(a,t,hp,dur,vol){
+      const s=a.createBufferSource(); s.buffer=nbuf;
+      const f=a.createBiquadFilter(); f.type='highpass'; f.frequency.value=hp;
+      const g=a.createGain(); g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      s.connect(f); f.connect(g); g.connect(bus); s.start(t); s.stop(t+dur+.02);
+    }
+    function schedule(a,t,n){
+      const bar=Math.floor(n/8)%4, s=n%8;
+      if(mode==='battle'){
+        tone(a,t,hz(ROOTS[bar]),SPB*.95,'sawtooth',s%2?.16:.26,500);        // driving bass
+        if(s%4===0) kick(a,t);
+        if(s===2||s===6) hit(a,t,1500,.14,.35);                              // snare
+        hit(a,t,7000,.04,s%2?.08:.14);                                       // hats
+        const ch=CHORDS[bar], arp=[0,1,2,1,0,1,2,3][s];
+        tone(a,t,hz(ch[arp]+12),SPB*1.1,'triangle',.11,3000);                // arpeggio
+        if(s===0) tone(a,t,hz(ch[3]),SPB*7,'square',.035,900);               // brass-ish pad
+      } else { // placement: calm, sparse
+        if(s===0){
+          CHORDS[bar].forEach(m=>tone(a,t,hz(m),SPB*7.5,'sine',.09,1500));
+          tone(a,t,hz(ROOTS[bar]),SPB*7.5,'triangle',.18,400);
+        }
+        if(s===4) tone(a,t,hz(CHORDS[bar][2]+12),SPB*3,'triangle',.07,2500);
+        if(s===6) hit(a,t,6000,.05,.05);
+      }
+    }
+    function tick(){
+      const a=ctx();
+      if(nextT<a.currentTime) nextT=a.currentTime+.05;
+      while(nextT<a.currentTime+.25){ schedule(a,nextT,step); nextT+=SPB; step++; }
+    }
+    function fade(v){ if(bus){ const a=ctx(); bus.gain.cancelScheduledValues(a.currentTime);
+      bus.gain.setTargetAtTime(v,a.currentTime,.25);} }
+    return {
+      start(){
+        if(!on) return;
+        try{ const a=out(); if(a.state==='suspended') a.resume();
+          if(running) return;
+          running=true; nextT=a.currentTime+.1; step=0; timer=setInterval(tick,60); fade(.5);
+        }catch(e){}
+      },
+      stop(){ if(!running) return; running=false; clearInterval(timer); fade(0); },
+      setMode(m){ mode=m; step=0; },
+      toggle(){
+        on=!on; $('musicBtn').classList.toggle('off',!on);
+        if(on) music.start(); else music.stop();
+      },
+      get on(){ return on; },
+    };
+  })();
+  $('musicBtn').onclick = () => music.toggle();
+  // Browsers only allow audio after a user gesture, so start the music on the first one.
+  addEventListener('pointerdown', () => music.start(), {once:true});
 
   // ---- state ----
   let phase='place';
@@ -370,7 +480,7 @@
       layer._keys.add(key);
       const m=document.createElement('div');
       m.className='mark fresh '+(s===2?'hit':'miss');
-      m.style.left=c*10+'%'; m.style.top=r*10+'%';
+      m.style.left=c*10+'%'; m.style.top=r*10+'%'; m.dataset.k=key;
       if(s===2) m.innerHTML='<i class="smoke"></i><i class="boom"></i>';
       layer.appendChild(m);
       setTimeout(()=>{ m.classList.remove('fresh'); m.querySelector('.boom')?.remove(); },900);
@@ -485,6 +595,7 @@
     phase='battle'; busy=false;
     foe=newBoard(); randomize(foe);
     clearMarks('enemyMarks'); clearMarks('myMarks');
+    music.setMode('battle');
     say('Radar contact — click a square to attack!');
     render();
   };
@@ -498,6 +609,25 @@
     return {res:p.hits===p.cells.length?'down':'hit', plane:p};
   }
   const allDown = b => b.planes.every(isDown);
+  // Missile flies across the board to the target square, then cb() resolves the shot.
+  function launch(wrap, r, c, down, cb){
+    const p=document.createElement('div'); p.className='proj'+(down?' down':'');
+    p.innerHTML='<i></i>';
+    p.style.left=c*10+'%'; p.style.top=(down?-14:104)+'%';
+    wrap.appendChild(p); void p.offsetWidth;
+    p.style.top=r*10+'%';
+    sfx.launch();
+    setTimeout(()=>{ p.remove(); cb(); },520);
+  }
+  // Downed plane: its burning cells turn into wreckage and a shockwave rolls out.
+  function wreck(layerId, plane){
+    const L=$(layerId);
+    plane.cells.forEach(([r,c])=>L.querySelector(`[data-k="${r},${c}"]`)?.classList.add('wreck'));
+    const [r,c]=plane.cells[Math.floor(plane.cells.length/2)];
+    const s=document.createElement('div'); s.className='shock';
+    s.style.left=c*10+'%'; s.style.top=r*10+'%'; L.appendChild(s);
+    setTimeout(()=>s.remove(),1000);
+  }
   function shake(){ document.body.classList.remove('shake'); void document.body.offsetWidth; document.body.classList.add('shake'); }
 
   $('enemyGrid').addEventListener('pointerdown',ev=>{
@@ -506,15 +636,20 @@
     const rc=cellFromEvent(ev); if(!rc)return;
     const [r,c]=rc;
     if(foe.shots[r][c]) return;
-    latestFoe=[r,c];
-    const {res,plane}=fire(foe,r,c);
-    const at=coord(r,c);
-    if(res==='miss'){ say(at+': nothing there.','miss'); sfx.miss(); }
-    else if(res==='hit'){ say(at+': direct hit!','hit'); sfx.hit(); }
-    else { say(at+': enemy '+plane.def.name+' shot down!','down'); sfx.down(); shake(); }
-    if(allDown(foe)){ return finish(true); }
-    busy=true; render();
-    setTimeout(aiTurn, 900);
+    busy=true; renderEnemyGrid();           // lock input while the missile flies
+    say('Missile away — '+coord(r,c)+'…');
+    launch($('enemyWrap'),r,c,false,()=>{
+      latestFoe=[r,c];
+      const {res,plane}=fire(foe,r,c);
+      const at=coord(r,c);
+      if(res==='miss'){ say(at+': nothing there.','miss'); sfx.miss(); }
+      else if(res==='hit'){ say(at+': direct hit!','hit'); sfx.hit(); }
+      else { say(at+': enemy '+plane.def.name+' shot down!','down'); sfx.down(); shake(); }
+      const over=allDown(foe);
+      if(over) finish(true); else render();
+      if(res==='down') wreck('enemyMarks',plane);
+      if(!over) setTimeout(aiTurn, 700);
+    });
   });
 
   function neighbors(r,c){
@@ -538,18 +673,23 @@
   function aiTurn(){
     if(phase!=='battle')return;
     const [r,c]=aiPick();
-    latestMe=[r,c];
-    const {res,plane}=fire(me,r,c);
-    const at=coord(r,c);
-    if(res==='miss'){ say('Enemy fire at '+at+' missed. Your turn!','miss'); sfx.miss(); }
-    else if(res==='hit'){ say('Enemy hit you at '+at+'! Your turn.','hit'); sfx.hit(); shake(); }
-    else { say('Enemy downed your '+plane.def.name+' at '+at+'!','down'); sfx.down(); shake(); }
-    if(allDown(me)){ return finish(false); }
-    busy=false; render();
+    say('Incoming missile!','hit');
+    launch($('myWrap'),r,c,true,()=>{
+      if(phase!=='battle') return;
+      latestMe=[r,c];
+      const {res,plane}=fire(me,r,c);
+      const at=coord(r,c);
+      if(res==='miss'){ say('Enemy fire at '+at+' missed. Your turn!','miss'); sfx.miss(); }
+      else if(res==='hit'){ say('Enemy hit you at '+at+'! Your turn.','hit'); sfx.hit(); shake(); }
+      else { say('Enemy downed your '+plane.def.name+' at '+at+'!','down'); sfx.down(); shake(); }
+      const over=allDown(me);
+      if(over) finish(false); else { busy=false; render(); }
+      if(res==='down') wreck('myMarks',plane);
+    });
   }
 
   function finish(won){
-    phase='over'; busy=false;
+    phase='over'; busy=false; music.stop();
     if(won){ say('🏆 VICTORY! The enemy squadron is destroyed!','win'); sfx.win(); }
     else { say('💀 Defeat — your squadron was shot down.','hit'); sfx.lose(); }
     render();
@@ -559,6 +699,7 @@
     phase='place'; me=newBoard(); foe=null; sel=0; rot=0; hover=null; busy=false;
     latestFoe=latestMe=null;
     clearMarks('enemyMarks'); clearMarks('myMarks');
+    music.setMode('place'); music.start();
     say('Position your squadron!');
     render();
   }
